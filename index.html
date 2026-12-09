@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Job Application Tracker</title>
+<style>
+:root{
+  --bg:#eef1f4; --panel:#e3e8ee; --card:#fff; --ink:#18212b; --muted:#5b6876; --line:#cdd5de;
+  --accent:#1f4fd8; --accent-ink:#fff;
+  --c-wishlist:#6b7785; --c-applied:#1f4fd8; --c-interview:#b36b00; --c-offer:#1d7a46; --c-rejected:#a63d40;
+  color-scheme:light;
+}
+@media (prefers-color-scheme:dark){
+  :root{--bg:#111820; --panel:#19232e; --card:#202c39; --ink:#e8edf2; --muted:#9aa7b5; --line:#2e3c4b;
+    --accent:#6f95ff; --accent-ink:#0c1320;
+    --c-wishlist:#9aa7b5; --c-applied:#6f95ff; --c-interview:#e0a04a; --c-offer:#4fc283; --c-rejected:#e07a7d; color-scheme:dark;}
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+header{padding:24px 24px 8px;display:flex;flex-wrap:wrap;gap:16px;align-items:end;justify-content:space-between}
+h1{margin:0;font-size:1.7rem;letter-spacing:-.02em}
+.stats{display:flex;gap:20px;color:var(--muted)}
+.stats b{display:block;font-size:1.4rem;color:var(--ink);line-height:1.1}
+.bar{padding:8px 24px 16px;display:flex;flex-wrap:wrap;gap:8px}
+input,select,textarea,button{font:inherit;color:inherit}
+input,select,textarea{background:var(--card);border:1px solid var(--line);border-radius:6px;padding:8px 10px;width:100%}
+.bar input{width:240px;max-width:100%}
+button{cursor:pointer;border:1px solid var(--line);background:var(--card);border-radius:6px;padding:8px 14px}
+button.primary{background:var(--accent);color:var(--accent-ink);border-color:var(--accent);font-weight:600}
+button.danger{color:var(--c-rejected)}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.board{display:grid;grid-template-columns:repeat(5,minmax(220px,1fr));gap:12px;padding:0 24px 32px;overflow-x:auto}
+.col{background:var(--panel);border-radius:10px;padding:10px;min-height:320px;border-top:4px solid var(--c)}
+.col.over{outline:2px dashed var(--c)}
+.col h2{margin:0 0 10px;font-size:.95rem;display:flex;justify-content:space-between}
+.col h2 span{color:var(--muted);font-weight:400}
+.card{background:var(--card);border:1px solid var(--line);border-radius:6px;padding:10px 12px;margin-bottom:8px;cursor:grab;display:block;width:100%;text-align:left}
+.card:active{cursor:grabbing}
+.card strong{display:block}
+.card small{color:var(--muted)}
+.empty{color:var(--muted);font-size:.85rem;padding:6px 2px}
+dialog{border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--ink);width:min(460px,92vw);padding:20px}
+dialog::backdrop{background:rgba(0,0,0,.45)}
+dialog h3{margin:0 0 12px}
+label{display:block;margin-bottom:10px;font-size:.85rem;color:var(--muted)}
+label input,label select,label textarea{margin-top:4px;color:var(--ink)}
+.row{display:flex;gap:8px;justify-content:space-between;margin-top:14px}
+.row div{display:flex;gap:8px}
+@media (max-width:700px){.board{grid-template-columns:1fr}}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<header>
+  <h1>Job Application Tracker</h1>
+  <div class="stats" id="stats" aria-live="polite"></div>
+</header>
+<div class="bar">
+  <input id="q" type="search" placeholder="Search company or role" aria-label="Search applications">
+  <button class="primary" id="add">Add application</button>
+  <button id="export">Export JSON</button>
+  <button id="import">Import JSON</button>
+  <input id="file" type="file" accept="application/json" hidden>
+</div>
+<main class="board" id="board"></main>
+
+<dialog id="dlg">
+  <form id="form" method="dialog">
+    <h3 id="dtitle">Add application</h3>
+    <label>Company <input name="company" required></label>
+    <label>Role <input name="role" required></label>
+    <label>Status <select name="status"></select></label>
+    <label>Date applied <input name="date" type="date"></label>
+    <label>Job link <input name="link" type="url" placeholder="https://"></label>
+    <label>Notes <textarea name="notes" rows="3"></textarea></label>
+    <div class="row">
+      <button type="button" class="danger" id="del">Delete</button>
+      <div><button type="button" id="cancel">Cancel</button><button class="primary" value="save">Save application</button></div>
+    </div>
+  </form>
+</dialog>
+
+<script>
+const STATUSES = ["Wishlist","Applied","Interview","Offer","Rejected"];
+const KEY = "job-tracker:v1";
+let apps = load(), editing = null;
+
+function load(){ try{ return JSON.parse(localStorage.getItem(KEY)) || []; }catch(e){ return []; } }
+function save(){ try{ localStorage.setItem(KEY, JSON.stringify(apps)); }catch(e){} }
+const $ = s => document.querySelector(s);
+const esc = s => String(s||"").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+
+function render(){
+  const q = $("#q").value.trim().toLowerCase();
+  const shown = apps.filter(a => (a.company+" "+a.role).toLowerCase().includes(q));
+  $("#board").innerHTML = STATUSES.map(s => {
+    const items = shown.filter(a => a.status === s);
+    return `<section class="col" data-status="${s}" style="--c:var(--c-${s.toLowerCase()})">
+      <h2>${s} <span>${items.length}</span></h2>
+      ${items.map(a => `<button class="card" draggable="true" data-id="${a.id}">
+        <strong>${esc(a.company)}</strong>${esc(a.role)}<br><small>${a.date ? "Applied " + esc(a.date) : "No date"}</small></button>`).join("") || '<div class="empty">Nothing here yet</div>'}
+    </section>`;
+  }).join("");
+  const n = s => apps.filter(a => a.status === s).length;
+  const sent = apps.length - n("Wishlist");
+  $("#stats").innerHTML = `<div><b>${sent}</b>sent</div><div><b>${n("Interview")}</b>interviewing</div><div><b>${n("Offer")}</b>offers</div><div><b>${sent ? Math.round(100*(n("Interview")+n("Offer"))/sent) : 0}%</b>response rate</div>`;
+}
+
+function openForm(a){
+  editing = a || null;
+  const f = $("#form");
+  $("#dtitle").textContent = a ? "Edit application" : "Add application";
+  f.status.innerHTML = STATUSES.map(s => `<option>${s}</option>`).join("");
+  f.company.value = a?.company || ""; f.role.value = a?.role || "";
+  f.status.value = a?.status || "Applied"; f.date.value = a?.date || new Date().toISOString().slice(0,10);
+  f.link.value = a?.link || ""; f.notes.value = a?.notes || "";
+  $("#del").style.visibility = a ? "visible" : "hidden";
+  $("#dlg").showModal();
+}
+
+$("#form").addEventListener("submit", e => {
+  const f = e.target;
+  if(e.submitter?.value !== "save") return;
+  const data = {company:f.company.value.trim(), role:f.role.value.trim(), status:f.status.value, date:f.date.value, link:f.link.value.trim(), notes:f.notes.value.trim()};
+  if(editing) Object.assign(editing, data); else apps.push({id:crypto.randomUUID(), ...data});
+  save(); render();
+});
+$("#cancel").onclick = () => $("#dlg").close();
+$("#del").onclick = () => { if(editing && confirm("Delete this application?")){ apps = apps.filter(a => a !== editing); save(); render(); $("#dlg").close(); } };
+$("#add").onclick = () => openForm();
+$("#q").oninput = render;
+
+$("#board").addEventListener("click", e => {
+  const c = e.target.closest(".card"); if(c) openForm(apps.find(a => a.id === c.dataset.id));
+});
+$("#board").addEventListener("dragstart", e => { const c = e.target.closest(".card"); if(c) e.dataTransfer.setData("text/plain", c.dataset.id); });
+$("#board").addEventListener("dragover", e => { const col = e.target.closest(".col"); if(col){ e.preventDefault(); col.classList.add("over"); } });
+$("#board").addEventListener("dragleave", e => e.target.closest(".col")?.classList.remove("over"));
+$("#board").addEventListener("drop", e => {
+  e.preventDefault();
+  const col = e.target.closest(".col"); if(!col) return;
+  const a = apps.find(x => x.id === e.dataTransfer.getData("text/plain"));
+  if(a){ a.status = col.dataset.status; save(); }
+  render();
+});
+
+$("#export").onclick = () => {
+  const url = URL.createObjectURL(new Blob([JSON.stringify(apps,null,2)], {type:"application/json"}));
+  const a = document.createElement("a"); a.href = url; a.download = "applications.json"; a.click(); URL.revokeObjectURL(url);
+};
+$("#import").onclick = () => $("#file").click();
+$("#file").onchange = async e => {
+  try{
+    const data = JSON.parse(await e.target.files[0].text());
+    if(Array.isArray(data)){ apps = data.filter(x => x.company && STATUSES.includes(x.status)).map(x => ({...x, id:x.id || crypto.randomUUID()})); save(); render(); }
+    else alert("That file doesn't contain a list of applications.");
+  }catch(err){ alert("Couldn't read that file. Choose a JSON file exported from this app."); }
+  e.target.value = "";
+};
+render();
+</script>
+</body>
+</html>
